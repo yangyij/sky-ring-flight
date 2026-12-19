@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>云端穿环 · Sky Ring Flight</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}html,body{margin:0;height:100%;overflow:hidden;background:#79c7ee;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+#wrap{position:fixed;inset:0}canvas{display:block;width:100%;height:100%;touch-action:none}
+#hud{position:absolute;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:8px;pointer-events:none;color:#123}
+.pill{background:rgba(255,255,255,.82);backdrop-filter:blur(6px);border-radius:999px;padding:8px 14px;font-weight:800;font-size:15px;box-shadow:0 4px 16px rgba(0,60,110,.18)}
+#panel{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:20px}
+.card{background:rgba(255,255,255,.92);border-radius:24px;padding:26px 24px;max-width:420px;width:100%;text-align:center;box-shadow:0 18px 50px rgba(0,60,110,.28);color:#14324a}
+.card h1{margin:0 0 8px;font-size:34px;letter-spacing:1px}.card p{margin:8px 0;line-height:1.65;color:#3d5a70}
+button{border:0;border-radius:999px;background:linear-gradient(135deg,#ff9f1c,#ff6b35);color:#fff;font-size:19px;font-weight:900;padding:14px 38px;margin-top:14px;cursor:pointer;box-shadow:0 8px 22px rgba(255,107,53,.4)}
+button:active{transform:scale(.97)}.keys{font-size:13px;color:#7a93a6}
+#toast{position:absolute;left:50%;top:18%;transform:translateX(-50%);font-size:30px;font-weight:900;color:#fff;text-shadow:0 3px 12px rgba(0,80,140,.55);opacity:0;transition:opacity .25s;pointer-events:none}
+</style></head><body>
+<div id="wrap"><canvas id="c"></canvas>
+<div id="hud"><div class="pill">⭐ <span id="score">0</span></div><div class="pill">⏱ <span id="time">60</span>s</div><div class="pill">🔥 连穿 <span id="combo">0</span></div></div>
+<div id="toast"></div>
+<div id="panel"><div class="card">
+<h1>✈️ 云端穿环</h1>
+<p>驾驶小飞机穿过金色圆环得分，<br>躲开乌云，别撞上它！</p>
+<p>连穿越多，分越高。60 秒，看你能穿几个。</p>
+<button id="start">起飞</button>
+<p class="keys">手机：手指拖动 &nbsp;·&nbsp; 电脑：方向键 / WASD</p>
+</div></div></div>
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let W,H,DPR;function rs(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0)}addEventListener('resize',rs);rs();
+const $=id=>document.getElementById(id);
+let state='menu',score=0,combo=0,best=+(localStorage.getItem('skyRingBest')||0),tLeft=60,last=0,shake=0,flash=0;
+let px=.5,py=.68,tx=.5,ty=.68,bank=0,prop=0;
+let rings=[],clouds=[],puffs=[],birds=[],spawnR=0,spawnC=0,dist=0;
+const keys={};addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=1;if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(e.key.toLowerCase()))e.preventDefault()});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=0);
+let drag=null;
+cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,px,py}});
+addEventListener('pointermove',e=>{if(drag){tx=Math.max(.06,Math.min(.94,drag.px+(e.clientX-drag.x)/W*1.4));ty=Math.max(.18,Math.min(.88,drag.py+(e.clientY-drag.y)/H*1.4))}});
+addEventListener('pointerup',()=>drag=null);
+let AC=null;function beep(f,d,type='sine',v=.12){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.value=f;g.gain.setValueAtTime(v,AC.currentTime);g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+d)}catch(e){}}
+function toast(s){const t=$('toast');t.textContent=s;t.style.opacity=1;clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity=0,800)}
+function reset(){score=0;combo=0;tLeft=60;px=tx=.5;py=ty=.68;rings=[];clouds=[];spawnR=.4;spawnC=2.2;dist=0;upd()}
+function upd(){$('score').textContent=score;$('time').textContent=Math.ceil(tLeft);$('combo').textContent=combo}
+$('start').onclick=()=>{reset();state='play';$('panel').style.display='none';beep(523,.15);setTimeout(()=>beep(784,.2),120)};
+function end(){state='over';best=Math.max(best,score);localStorage.setItem('skyRingBest',best);
+$('panel').innerHTML=`<div class="card"><h1>${score>=300?'🏆 王牌飞行员！':score>=150?'✈️ 飞得不错！':'☁️ 再试一次？'}</h1><p style="font-size:22px"><b>${score} 分</b> · 最高 ${best} 分</p><p>穿环连对分越高，乌云会打断连穿还扣时间。</p><button onclick="location.reload()">再飞一局</button></div>`;
+$('panel').style.display='flex';beep(659,.2);setTimeout(()=>beep(880,.3),150)}
+for(let i=0;i<26;i++)puffs.push({x:Math.random(),y:Math.random(),s:.4+Math.random(),v:.008+Math.random()*.02});
+for(let i=0;i<5;i++)birds.push({x:Math.random(),y:.12+Math.random()*.25,v:.02+Math.random()*.02,p:Math.random()*6});
+function drawSky(t){
+ const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#4aa8e0');g.addColorStop(.55,'#8fd0f2');g.addColorStop(1,'#dff3fd');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ // sun
+ const sx=W*.85,sy=H*.13;const sg=ctx.createRadialGradient(sx,sy,10,sx,sy,110);sg.addColorStop(0,'rgba(255,240,180,.95)');sg.addColorStop(1,'rgba(255,240,180,0)');ctx.fillStyle=sg;ctx.beginPath();ctx.arc(sx,sy,110,0,7);ctx.fill();
+ ctx.fillStyle='#fff3b0';ctx.beginPath();ctx.arc(sx,sy,34,0,7);ctx.fill();
+ // distant mountains
+ ctx.fillStyle='rgba(90,140,180,.45)';ctx.beginPath();ctx.moveTo(0,H*.78);
+ for(let i=0;i<=8;i++)ctx.lineTo(W*i/8,H*.78-((i%2)?H*.13:H*.04)-Math.sin(i*2.1)*14);
+ ctx.lineTo(W,H);ctx.lineTo(0,H);ctx.fill();
+ ctx.fillStyle='rgba(70,160,110,.55)';ctx.beginPath();ctx.moveTo(0,H*.9);
+ for(let i=0;i<=8;i++)ctx.lineTo(W*i/8,H*.9-((i%2)?H*.05:H*.015));
+ ctx.lineTo(W,H);ctx.lineTo(0,H);ctx.fill();
+ // clouds bg
+ ctx.fillStyle='rgba(255,255,255,.85)';
+ for(const p of puffs){p.x-=p.v*.016*(state==='play'?3:1);if(p.x<-.2){p.x=1.2;p.y=Math.random()*.7}
+  const x=p.x*W,y=p.y*H,s=p.s*Math.min(W,H)*.09;
+  ctx.beginPath();ctx.ellipse(x,y,s*1.6,s*.62,0,0,7);ctx.ellipse(x-s*.8,y+s*.15,s,s*.5,0,0,7);ctx.ellipse(x+s*.85,y+s*.12,s*1.05,s*.52,0,0,7);ctx.fill()}
+ // birds
+ ctx.strokeStyle='rgba(30,60,90,.7)';ctx.lineWidth=2.4;ctx.lineCap='round';
+ for(const b of birds){b.x-=b.v*.016*(state==='play'?2:1);if(b.x<-.05){b.x=1.05;b.y=.1+Math.random()*.25}
+  const x=b.x*W,y=b.y*H+Math.sin(t*2+b.p)*5,f=Math.sin(t*9+b.p)*6;
+  ctx.beginPath();ctx.moveTo(x-11,y+f);ctx.quadraticCurveTo(x-4,y-4,x,y);ctx.quadraticCurveTo(x+4,y-4,x+11,y+f);ctx.stroke()}
+}
+function proj(o){ // o.z: 1 far -> 0 near
+ const s=1-o.z;const cx=W/2,cy=H*.46;
+ return{x:cx+(o.x-.5)*W*(0.25+s*1.15),y:cy+(o.y-.46)*H*(0.25+s*1.15),r:(14+s*s*Math.min(W,H)*.16),s};
+}
+function drawRing(o,t){const p=proj(o);if(p.r<3)return;
+ ctx.save();ctx.globalAlpha=.35+p.s*.65;
+ ctx.lineWidth=Math.max(2,p.r*.14);ctx.strokeStyle='#ffb703';ctx.shadowColor='rgba(255,183,3,.8)';ctx.shadowBlur=p.r*.35;
+ ctx.beginPath();ctx.arc(p.x,p.y,p.r*(1+Math.sin(t*4+o.x*9)*.02),0,7);ctx.stroke();
+ ctx.lineWidth=Math.max(1,p.r*.05);ctx.strokeStyle='#fff3c4';ctx.beginPath();ctx.arc(p.x,p.y,p.r*.88,0,7);ctx.stroke();
+ ctx.restore()}
+function drawStorm(o){const p=proj(o);const r=p.r*1.25;if(r<4)return;
+ ctx.save();ctx.globalAlpha=.4+p.s*.6;ctx.fillStyle='#46536b';
+ ctx.beginPath();ctx.ellipse(p.x,p.y,r*1.5,r*.72,0,0,7);ctx.ellipse(p.x-r*.8,p.y+r*.18,r*.95,r*.55,0,0,7);ctx.ellipse(p.x+r*.85,p.y+r*.15,r,r*.58,0,0,7);ctx.fill();
+ ctx.fillStyle='#5b6b87';ctx.beginPath();ctx.ellipse(p.x-r*.3,p.y-r*.25,r*.9,r*.5,0,0,7);ctx.fill();
+ if(p.s>.45){ctx.fillStyle='#ffd60a';ctx.beginPath();const lx=p.x,ly=p.y+r*.5;ctx.moveTo(lx+4,ly);ctx.lineTo(lx-9,ly+r*.55);ctx.lineTo(lx-1,ly+r*.55);ctx.lineTo(lx-6,ly+r*1.05);ctx.lineTo(lx+11,ly+r*.42);ctx.lineTo(lx+2,ly+r*.42);ctx.closePath();ctx.fill()}
+ ctx.restore()}
+function drawPlane(t){
+ const x=px*W,y=py*H+Math.sin(t*3)*3,s=Math.min(W,H)/340;
+ ctx.save();ctx.translate(x,y);ctx.rotate(bank);
+ if(shake>0)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+ ctx.scale(s,s);
+ // shadow blob handled by glow
+ ctx.fillStyle='rgba(0,60,110,.15)';ctx.beginPath();ctx.ellipse(0,58,64,13,0,0,7);ctx.fill();
+ // wings
+ ctx.fillStyle='#e63946';ctx.beginPath();ctx.moveTo(-8,6);ctx.lineTo(-92,34);ctx.quadraticCurveTo(-100,36,-96,24);ctx.lineTo(-14,-8);ctx.closePath();ctx.fill();
+ ctx.beginPath();ctx.moveTo(8,6);ctx.lineTo(92,34);ctx.quadraticCurveTo(100,36,96,24);ctx.lineTo(14,-8);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#fff';ctx.fillRect(-96,22,16,7);ctx.fillRect(80,22,16,7);
+ // tail
+ ctx.fillStyle='#e63946';ctx.beginPath();ctx.moveTo(-4,42);ctx.lineTo(-34,58);ctx.lineTo(-30,46);ctx.lineTo(-6,34);ctx.closePath();ctx.fill();
+ ctx.beginPath();ctx.moveTo(4,42);ctx.lineTo(34,58);ctx.lineTo(30,46);ctx.lineTo(6,34);ctx.closePath();ctx.fill();
+ ctx.beginPath();ctx.moveTo(0,30);ctx.lineTo(0,58);ctx.lineTo(9,58);ctx.lineTo(6,34);ctx.closePath();ctx.fillStyle='#c1121f';ctx.fill();
+ // body
+ const bg=ctx.createLinearGradient(-20,0,20,0);bg.addColorStop(0,'#dbe7f0');bg.addColorStop(.5,'#ffffff');bg.addColorStop(1,'#c3d5e4');
+ ctx.fillStyle=bg;ctx.beginPath();ctx.ellipse(0,8,21,52,0,0,7);ctx.fill();
+ ctx.fillStyle='#ffb703';ctx.beginPath();ctx.ellipse(0,-40,15,13,0,0,7);ctx.fill();
+ // cockpit
+ ctx.fillStyle='#1d6fb8';ctx.beginPath();ctx.ellipse(0,-6,12,20,0,0,7);ctx.fill();
+ ctx.fillStyle='rgba(255,255,255,.75)';ctx.beginPath();ctx.ellipse(-4,-14,4.5,9,-.3,0,7);ctx.fill();
+ // propeller blur
+ prop+=.9;ctx.save();ctx.translate(0,-52);ctx.globalAlpha=.35;ctx.fillStyle='#33475b';
+ ctx.beginPath();ctx.ellipse(0,0,44,6,Math.sin(prop)*.25,0,7);ctx.fill();ctx.restore();
+ ctx.fillStyle='#e63946';ctx.beginPath();ctx.arc(0,-52,7,0,7);ctx.fill();
+ ctx.restore();
+ if(flash>0){ctx.fillStyle=`rgba(255,255,255,${flash*.35})`;ctx.fillRect(0,0,W,H)}
+}
+function step(ts){
+ requestAnimationFrame(step);const t=ts/1000;let dt=Math.min(.05,t-(last||t));last=t;
+ drawSky(t);
+ if(state==='play'){
+  const sp=.85*dt;
+  if(keys['arrowleft']||keys['a'])tx-=sp;if(keys['arrowright']||keys['d'])tx+=sp;
+  if(keys['arrowup']||keys['w'])ty-=sp;if(keys['arrowdown']||keys['s'])ty+=sp;
+  tx=Math.max(.06,Math.min(.94,tx));ty=Math.max(.18,Math.min(.88,ty));
+  const vx=tx-px;px+=(tx-px)*Math.min(1,dt*7);py+=(ty-py)*Math.min(1,dt*7);bank+=((Math.max(-.45,Math.min(.45,vx*2.2)))-bank)*Math.min(1,dt*8);
+  tLeft-=dt;dist+=dt;if(tLeft<=0){tLeft=0;upd();end()}
+  spawnR-=dt;spawnC-=dt;
+  if(spawnR<=0){rings.push({x:.18+Math.random()*.64,y:.3+Math.random()*.48,z:1,hit:false});spawnR=Math.max(.85,1.5-dist*.012)}
+  if(spawnC<=0){clouds.push({x:.15+Math.random()*.7,y:.3+Math.random()*.48,z:1,hit:false});spawnC=Math.max(1.6,3.2-dist*.02)}
+  const vz=dt*(.34+Math.min(.22,dist*.004));
+  for(const o of rings){o.z-=vz;
+   if(!o.hit&&o.z<=.06){o.hit=true;const d=Math.hypot(o.x-px,(o.y-py)*1.15);
+    if(d<.17){combo++;const gain=10+Math.min(40,(combo-1)*5);score+=gain;flash=1;beep(880+combo*40,.14,'sine',.14);toast(combo>=3?`🔥 连穿 ${combo}！+${gain}`:`+${gain}`)}
+    else{combo=0;toast('差一点！')}}
+  }
+  for(const o of clouds){o.z-=vz;
+   if(!o.hit&&o.z<=.06){o.hit=true;const d=Math.hypot(o.x-px,(o.y-py)*1.15);
+    if(d<.19){combo=0;tLeft=Math.max(0,tLeft-3);shake=14;beep(140,.3,'sawtooth',.12);toast('⚡ 撞上乌云 -3秒')}}}
+  rings=rings.filter(o=>o.z>-.12);clouds=clouds.filter(o=>o.z>-.12);
+  upd();
+ }
+ // far to near
+ [...rings.map(o=>['r',o]),...clouds.map(o=>['c',o])].sort((a,b)=>b[1].z-a[1].z)
+  .forEach(([k,o])=>k==='r'?drawRing(o,t):drawStorm(o));
+ shake=Math.max(0,shake-dt*40);flash=Math.max(0,flash-dt*4);
+ drawPlane(t);
+}
+requestAnimationFrame(step);
+</script></body></html>
